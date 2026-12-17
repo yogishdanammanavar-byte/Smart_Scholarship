@@ -1,0 +1,982 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ── Shared Hardened Primitives ─────────────────────────────────────────
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function hasAdminDoc() {
+      return exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    function adminDocData() {
+      return get(/databases/$(database)/documents/admins/$(request.auth.uid)).data;
+    }
+
+    function isSuperAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'yogishdanammanavar@gmail.com' ||
+        request.auth.token.role == 'super_admin' ||
+        (
+          hasAdminDoc()
+          && adminDocData().get('role', 'content_admin') == 'super_admin'
+          && adminDocData().get('status', 'active') == 'active'
+        )
+      );
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        isSuperAdmin() ||
+        request.auth.token.role == 'content_admin' ||
+        request.auth.token.admin == true ||
+        (
+          hasAdminDoc()
+          && adminDocData().get('status', 'active') == 'active'
+          && adminDocData().get('role', 'content_admin') in ['content_admin', 'super_admin']
+        )
+      );
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // ── Student Profile Validator ──────────────────────────────────────────
+    function isValidStudentProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'personal', 'education', 'eligibility',
+          'documentChecklist', 'family', 'consent',
+          'completionPercentage', 'completionStatus', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'personal', 'education', 'eligibility',
+          'documentChecklist', 'family', 'consent',
+          'completionPercentage', 'completionStatus', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.personal is map
+        && data.personal.keys().hasAll(['fullName', 'email', 'mobile', 'state'])
+        && data.personal.fullName is string && data.personal.fullName.size() >= 1 && data.personal.fullName.size() <= 140
+        && data.personal.email is string && data.personal.email.size() >= 3 && data.personal.email.size() <= 180
+        && data.personal.mobile is string && data.personal.mobile.size() <= 20
+        && data.personal.state is string && data.personal.state.size() <= 80
+        && data.education is map
+        && data.eligibility is map
+        && data.documentChecklist is list && data.documentChecklist.size() <= 30
+        && data.family is map
+        && data.consent is map
+        && data.completionPercentage is number && data.completionPercentage >= 0 && data.completionPercentage <= 100
+        && data.completionStatus in ['In Progress', 'Complete']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // ── Student Document Metadata Validator ────────────────────────────────
+    function isValidStudentDocument(data, documentId, userId) {
+      return data.keys().hasAll([
+          'documentId', 'ownerUid', 'documentName', 'vaultCategory', 'documentType',
+          'verificationStatus', 'storagePath', 'fileName', 'mimeType', 'fileSizeBytes',
+          'version', 'isLatestVersion', 'uploadedAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'documentId', 'ownerUid', 'documentName', 'vaultCategory', 'documentType',
+          'referenceNumber', 'issuingAuthority', 'issueDate', 'expiryDate',
+          'verificationStatus', 'storagePath', 'fileName', 'mimeType', 'fileSizeBytes',
+          'version', 'isLatestVersion', 'previousVersionId', 'uploadedAt', 'updatedAt'
+        ])
+        && isValidId(data.documentId)
+        && data.documentId == documentId
+        && isValidId(data.ownerUid)
+        && data.ownerUid == userId
+        && data.documentName is string && data.documentName.size() >= 1 && data.documentName.size() <= 140
+        && data.vaultCategory in [
+          'Identity Documents',
+          'Education Documents',
+          'Income Certificates',
+          'Caste and Category Certificates',
+          'Residence Documents',
+          'Bank-related Documents',
+          'Disability Documents',
+          'Minority Certificates',
+          'Other Supporting Documents'
+        ]
+        && data.documentType is string && data.documentType.size() >= 1 && data.documentType.size() <= 100
+        && (!('referenceNumber' in data) || (data.referenceNumber is string && data.referenceNumber.size() <= 80))
+        && (!('issuingAuthority' in data) || (data.issuingAuthority is string && data.issuingAuthority.size() <= 140))
+        && (!('issueDate' in data) || (data.issueDate is string && data.issueDate.size() <= 20))
+        && (!('expiryDate' in data) || (data.expiryDate is string && data.expiryDate.size() <= 20))
+        && data.verificationStatus in [
+          'Not Added', 'Uploaded', 'Needs Verification', 'Verified',
+          'Rejected', 'Expiring Soon', 'Expired', 'Replacement Required'
+        ]
+        && data.storagePath is string && data.storagePath.size() >= 5 && data.storagePath.size() <= 300
+        && data.storagePath.matches('^student-documents/' + userId + '/.*')
+        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 180
+        && data.mimeType in ['application/pdf', 'image/jpeg', 'image/png']
+        && data.fileSizeBytes is number && data.fileSizeBytes > 0 && data.fileSizeBytes <= 5242880
+        && data.version is number && data.version >= 1 && data.version <= 50
+        && data.isLatestVersion is bool
+        && (!('previousVersionId' in data) || (data.previousVersionId is string && data.previousVersionId.size() <= 128))
+        && data.uploadedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isStudentAllowedDocStatus(status) {
+      return status in ['Uploaded', 'Needs Verification', 'Expiring Soon', 'Expired', 'Replacement Required'];
+    }
+
+    // ── Phase 5: Eligibility Result Validator ──────────────────────────────
+    function isValidEligibilityResult(data, opportunityId, userId) {
+      return data.keys().hasAll([
+          'opportunityId', 'ownerUid', 'status', 'matchedRequirements',
+          'failedRequirements', 'missingInformation', 'availableDocsCount',
+          'totalRequiredDocsCount', 'missingDocs', 'nextRecommendedAction',
+          'evaluatedAtIst', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'opportunityId', 'ownerUid', 'status', 'matchedRequirements',
+          'failedRequirements', 'missingInformation', 'optionalMatches',
+          'additionalConditions', 'availableDocsCount', 'totalRequiredDocsCount',
+          'missingDocs', 'expiredOrRejectedDocs', 'needsVerificationDocs',
+          'nextRecommendedAction', 'evaluatedAtIst', 'profileUpdatedRef', 'updatedAt'
+        ])
+        && isValidId(data.opportunityId)
+        && data.opportunityId == opportunityId
+        && isValidId(data.ownerUid)
+        && data.ownerUid == userId
+        && data.status in ['LIKELY ELIGIBLE', 'NOT ELIGIBLE', 'MORE INFORMATION REQUIRED']
+        && data.matchedRequirements is list && data.matchedRequirements.size() <= 30
+        && data.failedRequirements is list && data.failedRequirements.size() <= 30
+        && data.missingInformation is list && data.missingInformation.size() <= 30
+        && data.availableDocsCount is number && data.availableDocsCount >= 0 && data.availableDocsCount <= 30
+        && data.totalRequiredDocsCount is number && data.totalRequiredDocsCount >= 0 && data.totalRequiredDocsCount <= 30
+        && data.missingDocs is list && data.missingDocs.size() <= 30
+        && data.nextRecommendedAction is string && data.nextRecommendedAction.size() <= 400
+        && data.evaluatedAtIst is string && data.evaluatedAtIst.size() <= 60
+        && (!('profileUpdatedRef' in data) || (data.profileUpdatedRef is string && data.profileUpdatedRef.size() <= 60))
+        && data.updatedAt is timestamp;
+    }
+
+    // ── Phase 6: Recommendation Validator ──────────────────────────────────
+    function isValidRecommendationRecord(data, opportunityId, userId) {
+      return data.keys().hasAll([
+          'recommendationId', 'ownerUid', 'opportunityId', 'opportunityTitle',
+          'opportunityType', 'provider', 'recommendationCategory', 'eligibilityStatus',
+          'dismissed', 'savedTracked', 'notificationEventType', 'notificationReady',
+          'dedupeKey', 'generatedBy', 'generatedAtIst', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'recommendationId', 'ownerUid', 'opportunityId', 'opportunityTitle',
+          'opportunityType', 'provider', 'description', 'benefits',
+          'openingDate', 'closingDate', 'officialSourceUrl', 'lastVerifiedDate',
+          'recommendationCategory', 'eligibilityStatus', 'matchedRequirements',
+          'missingRequirements', 'failedRequirements', 'availableDocuments',
+          'missingDocuments', 'dismissed', 'savedTracked', 'notificationEventType',
+          'notificationReady', 'dedupeKey', 'generatedBy', 'generatedAtIst',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.recommendationId)
+        && isValidId(data.opportunityId)
+        && data.opportunityId == opportunityId
+        && isValidId(data.ownerUid)
+        && data.ownerUid == userId
+        && data.opportunityTitle is string && data.opportunityTitle.size() >= 1 && data.opportunityTitle.size() <= 200
+        && data.opportunityType in ['scholarship', 'scheme']
+        && data.provider is string && data.provider.size() >= 1 && data.provider.size() <= 180
+        && (!('description' in data) || (data.description is string && data.description.size() <= 2000))
+        && (!('benefits' in data) || (data.benefits is string && data.benefits.size() <= 500))
+        && (!('openingDate' in data) || (data.openingDate is string && data.openingDate.size() <= 20))
+        && (!('closingDate' in data) || (data.closingDate is string && data.closingDate.size() <= 20))
+        && (!('officialSourceUrl' in data) || (data.officialSourceUrl is string && data.officialSourceUrl.size() <= 300))
+        && (!('lastVerifiedDate' in data) || (data.lastVerifiedDate is string && data.lastVerifiedDate.size() <= 20))
+        && data.recommendationCategory in [
+          'STRONG POTENTIAL MATCH',
+          'POSSIBLE MATCH – MORE INFORMATION REQUIRED',
+          'NOT MATCHING CURRENT PROFILE'
+        ]
+        && data.eligibilityStatus in ['LIKELY ELIGIBLE', 'NOT ELIGIBLE', 'MORE INFORMATION REQUIRED']
+        && (!('matchedRequirements' in data) || (data.matchedRequirements is list && data.matchedRequirements.size() <= 30))
+        && (!('missingRequirements' in data) || (data.missingRequirements is list && data.missingRequirements.size() <= 30))
+        && (!('failedRequirements' in data) || (data.failedRequirements is list && data.failedRequirements.size() <= 30))
+        && (!('availableDocuments' in data) || (data.availableDocuments is list && data.availableDocuments.size() <= 20))
+        && (!('missingDocuments' in data) || (data.missingDocuments is list && data.missingDocuments.size() <= 20))
+        && data.dismissed is bool
+        && data.savedTracked is bool
+        && data.notificationEventType in ['new_matching_scholarship', 'new_matching_scheme', 'opportunity_update', 'deadline_change']
+        && data.notificationReady is bool
+        && data.dedupeKey is string && data.dedupeKey.size() >= 3 && data.dedupeKey.size() <= 200
+        && data.generatedBy in ['backend-matcher', 'client-sync']
+        && data.generatedAtIst is string && data.generatedAtIst.size() <= 60
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // ── Phase 7: Tracked Opportunity Validator ─────────────────────────────
+    function isValidTrackedOpportunity(data, opportunityId, userId) {
+      return data.keys().hasAll([
+          'opportunityId', 'ownerUid', 'title', 'opportunityType', 'provider',
+          'closingDate', 'applicationStatus', 'trackingState', 'reminderStatus',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'opportunityId', 'ownerUid', 'title', 'opportunityType', 'provider',
+          'openingDate', 'closingDate', 'originalClosingDate', 'deadlineVersion',
+          'deadlineChangedNote', 'officialApplicationUrl', 'eligibilityStatus',
+          'availableDocsCount', 'requiredDocsCount', 'applicationStatus',
+          'trackingState', 'reminderStatus', 'reminderJobKey', 'notes',
+          'importantDates', 'statusHistory', 'preparationChecklist', 'savedAtIst',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.opportunityId)
+        && data.opportunityId == opportunityId
+        && isValidId(data.ownerUid)
+        && data.ownerUid == userId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.opportunityType in ['scholarship', 'scheme']
+        && data.provider is string && data.provider.size() >= 1 && data.provider.size() <= 180
+        && (!('openingDate' in data) || (data.openingDate is string && data.openingDate.size() <= 20))
+        && data.closingDate is string && data.closingDate.size() <= 20
+        && (!('originalClosingDate' in data) || (data.originalClosingDate is string && data.originalClosingDate.size() <= 20))
+        && (!('deadlineVersion' in data) || (data.deadlineVersion is number && data.deadlineVersion >= 1))
+        && (!('deadlineChangedNote' in data) || (data.deadlineChangedNote is string && data.deadlineChangedNote.size() <= 300))
+        && (!('officialApplicationUrl' in data) || (data.officialApplicationUrl is string && data.officialApplicationUrl.size() <= 300))
+        && (!('eligibilityStatus' in data) || (data.eligibilityStatus in ['LIKELY ELIGIBLE', 'NOT ELIGIBLE', 'MORE INFORMATION REQUIRED']))
+        && (!('availableDocsCount' in data) || (data.availableDocsCount is number && data.availableDocsCount >= 0 && data.availableDocsCount <= 30))
+        && (!('requiredDocsCount' in data) || (data.requiredDocsCount is number && data.requiredDocsCount >= 0 && data.requiredDocsCount <= 30))
+        && data.applicationStatus in [
+          'Interested', 'Preparing Documents', 'Ready to Apply',
+          'Applied', 'Under Review', 'Approved', 'Rejected', 'Withdrawn'
+        ]
+        && data.trackingState in ['active', 'removed']
+        && data.reminderStatus in ['scheduled', 'needs-reschedule', 'cancelled', 'paused']
+        && (!('reminderJobKey' in data) || (data.reminderJobKey is string && data.reminderJobKey.size() <= 180))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 1500))
+        && (!('importantDates' in data) || (data.importantDates is list && data.importantDates.size() <= 15))
+        && (!('statusHistory' in data) || (data.statusHistory is list && data.statusHistory.size() <= 40))
+        && (!('preparationChecklist' in data) || (data.preparationChecklist is list && data.preparationChecklist.size() <= 25))
+        && (!('savedAtIst' in data) || (data.savedAtIst is string && data.savedAtIst.size() <= 60))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // ── Opportunity Catalog Validator ──────────────────────────────────────
+    function isValidOpportunity(data, opportunityId) {
+      return data.keys().hasAll([
+          'opportunityId', 'opportunityType', 'title', 'description', 'provider',
+          'schemeCategory', 'educationRequirements', 'courseRequirements',
+          'annualIncomeMax', 'categoryRequirements', 'stateRestrictions',
+          'districtRestrictions', 'minAcademicPercentage', 'requiredDocuments',
+          'benefits', 'openingDate', 'closingDate', 'officialApplicationUrl',
+          'officialSourceUrl', 'lastVerifiedDate', 'verificationStatus',
+          'publicationStatus', 'verificationHistory', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'opportunityId', 'opportunityType', 'title', 'description', 'provider',
+          'schemeCategory', 'educationRequirements', 'courseRequirements',
+          'annualIncomeMax', 'categoryRequirements', 'stateRestrictions',
+          'districtRestrictions', 'minAcademicPercentage', 'requiredDocuments',
+          'benefits', 'openingDate', 'closingDate', 'officialApplicationUrl',
+          'officialSourceUrl', 'lastVerifiedDate', 'verificationStatus',
+          'publicationStatus', 'verificationHistory', 'verifiedBy', 'rejectionReason',
+          'minAge', 'maxAge', 'academicYearRequirements', 'institutionRestrictions',
+          'mandatoryConditions', 'optionalConditions', 'alternativeConditions',
+          'issuingAuthorityRequirements', 'deadlineVersion', 'deadlineHistory',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.opportunityId)
+        && data.opportunityId == opportunityId
+        && data.opportunityType in ['scholarship', 'scheme']
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 200
+        && data.description is string && data.description.size() >= 5 && data.description.size() <= 2000
+        && data.provider is string && data.provider.size() >= 2 && data.provider.size() <= 180
+        && data.schemeCategory is string && data.schemeCategory.size() >= 2 && data.schemeCategory.size() <= 100
+        && data.educationRequirements is list && data.educationRequirements.size() <= 10
+        && (data.educationRequirements.size() == 0 || data.educationRequirements[0] is string)
+        && data.courseRequirements is list && data.courseRequirements.size() <= 10
+        && (data.courseRequirements.size() == 0 || data.courseRequirements[0] is string)
+        && data.annualIncomeMax is number && data.annualIncomeMax >= 0
+        && data.categoryRequirements is list && data.categoryRequirements.size() <= 10
+        && (data.categoryRequirements.size() == 0 || data.categoryRequirements[0] is string)
+        && data.stateRestrictions is list && data.stateRestrictions.size() <= 20
+        && (data.stateRestrictions.size() == 0 || data.stateRestrictions[0] is string)
+        && data.districtRestrictions is list && data.districtRestrictions.size() <= 20
+        && (data.districtRestrictions.size() == 0 || data.districtRestrictions[0] is string)
+        && data.minAcademicPercentage is number && data.minAcademicPercentage >= 0 && data.minAcademicPercentage <= 100
+        && data.requiredDocuments is list && data.requiredDocuments.size() <= 15
+        && (data.requiredDocuments.size() == 0 || data.requiredDocuments[0] is string)
+        && data.benefits is string && data.benefits.size() >= 2 && data.benefits.size() <= 500
+        && data.openingDate is string && data.openingDate.size() <= 20
+        && data.closingDate is string && data.closingDate.size() <= 20
+        && data.officialApplicationUrl is string && data.officialApplicationUrl.size() <= 300
+        && data.officialSourceUrl is string && data.officialSourceUrl.size() <= 300
+        && data.lastVerifiedDate is string && data.lastVerifiedDate.size() <= 20
+        && data.verificationStatus in ['Draft', 'Pending Verification', 'Verified', 'Expired', 'Rejected', 'Demonstration Record']
+        && data.publicationStatus in ['published', 'draft', 'suspended']
+        && data.verificationHistory is list && data.verificationHistory.size() <= 20
+        && (data.verificationHistory.size() == 0 || data.verificationHistory[0] is string)
+        && (!('verifiedBy' in data) || (data.verifiedBy is string && data.verifiedBy.size() <= 180))
+        && (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 400))
+        && (!('minAge' in data) || (data.minAge is number && data.minAge >= 0 && data.minAge <= 100))
+        && (!('maxAge' in data) || (data.maxAge is number && data.maxAge >= 0 && data.maxAge <= 100))
+        && (!('academicYearRequirements' in data) || (data.academicYearRequirements is list && data.academicYearRequirements.size() <= 10))
+        && (!('institutionRestrictions' in data) || (data.institutionRestrictions is list && data.institutionRestrictions.size() <= 20))
+        && (!('mandatoryConditions' in data) || (data.mandatoryConditions is list && data.mandatoryConditions.size() <= 15))
+        && (!('optionalConditions' in data) || (data.optionalConditions is list && data.optionalConditions.size() <= 15))
+        && (!('alternativeConditions' in data) || (data.alternativeConditions is list && data.alternativeConditions.size() <= 15))
+        && (!('issuingAuthorityRequirements' in data) || (data.issuingAuthorityRequirements is map))
+        && (!('deadlineVersion' in data) || (data.deadlineVersion is number && data.deadlineVersion >= 1))
+        && (!('deadlineHistory' in data) || (data.deadlineHistory is list && data.deadlineHistory.size() <= 25))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // ── Phase 6: Discovered Opportunity Candidate Validator ────────────────
+    function isValidDiscoveredOpportunity(data, discoveryId) {
+      return data.keys().hasAll([
+          'discoveryId', 'opportunityName', 'officialUrl', 'sourceName',
+          'sourceType', 'discoveryDate', 'lastCheckedDate', 'verificationStatus',
+          'confirmedDeadline', 'opportunityType', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'discoveryId', 'opportunityName', 'officialUrl', 'sourceName',
+          'sourceType', 'discoveryDate', 'lastCheckedDate', 'verificationStatus',
+          'confirmedDeadline', 'opportunityType', 'notes', 'promotedOpportunityId',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.discoveryId)
+        && data.discoveryId == discoveryId
+        && data.opportunityName is string && data.opportunityName.size() >= 3 && data.opportunityName.size() <= 200
+        && data.officialUrl is string && data.officialUrl.size() >= 8 && data.officialUrl.size() <= 300
+        && data.sourceName is string && data.sourceName.size() >= 2 && data.sourceName.size() <= 150
+        && data.sourceType is string && data.sourceType.size() >= 2 && data.sourceType.size() <= 80
+        && data.discoveryDate is string && data.discoveryDate.size() <= 20
+        && data.lastCheckedDate is string && data.lastCheckedDate.size() <= 20
+        && data.verificationStatus in ['Unverified Discovery', 'Verified & Published', 'Rejected Discovery']
+        && data.confirmedDeadline is string && data.confirmedDeadline.size() <= 30
+        && data.opportunityType in ['scholarship', 'scheme']
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 500))
+        && (!('promotedOpportunityId' in data) || (data.promotedOpportunityId is string && data.promotedOpportunityId.size() <= 128))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // ── Phase 8: Notification Preferences, Jobs & Logs Validators ──────────
+    function isValidUserNotificationPreferences(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'emailEnabled', 'smsEnabled', 'scholarshipAlerts', 'schemeAlerts',
+          'deadlineReminders', 'documentExpiryAlerts', 'consentAccepted', 'updatedAtIst',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'emailEnabled', 'smsEnabled', 'scholarshipAlerts', 'schemeAlerts',
+          'deadlineReminders', 'documentExpiryAlerts', 'consentAccepted', 'email',
+          'mobile', 'updatedAtIst', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.emailEnabled is bool
+        && data.smsEnabled is bool
+        && data.scholarshipAlerts is bool
+        && data.schemeAlerts is bool
+        && data.deadlineReminders is bool
+        && data.documentExpiryAlerts is bool
+        && data.consentAccepted is bool
+        && (!('email' in data) || (data.email is string && data.email.size() <= 180))
+        && (!('mobile' in data) || (data.mobile is string && data.mobile.size() <= 20))
+        && data.updatedAtIst is string && data.updatedAtIst.size() <= 60
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNotificationJob(data, jobId) {
+      return data.keys().hasAll([
+          'jobId', 'ownerUid', 'dedupeKey', 'category', 'channel', 'recipient',
+          'subject', 'bodyPreview', 'scheduledForIso', 'scheduledForIst', 'status',
+          'attemptCount', 'maxAttempts', 'createdAtIst', 'updatedAtIst',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'jobId', 'ownerUid', 'dedupeKey', 'category', 'channel', 'recipient',
+          'subject', 'bodyPreview', 'templateParams', 'opportunityId', 'documentId',
+          'offsetDays', 'scheduledForIso', 'scheduledForIst', 'status',
+          'attemptCount', 'maxAttempts', 'nextRetryAtIso', 'lastError',
+          'providerMessageId', 'cancelReason', 'createdAtIst', 'updatedAtIst',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.jobId)
+        && data.jobId == jobId
+        && isValidId(data.ownerUid)
+        && data.dedupeKey is string && data.dedupeKey.size() >= 3 && data.dedupeKey.size() <= 200
+        && data.category in [
+          'welcome', 'new_matching_scholarship', 'new_matching_scheme',
+          'deadline_reminder', 'document_expiry'
+        ]
+        && data.channel in ['email', 'sms']
+        && data.recipient is string && data.recipient.size() <= 180
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 180
+        && data.bodyPreview is string && data.bodyPreview.size() >= 1 && data.bodyPreview.size() <= 480
+        && (!('templateParams' in data) || (data.templateParams is map))
+        && (!('opportunityId' in data) || (data.opportunityId is string && data.opportunityId.size() <= 128))
+        && (!('documentId' in data) || (data.documentId is string && data.documentId.size() <= 128))
+        && (!('offsetDays' in data) || (data.offsetDays is number && data.offsetDays >= 0 && data.offsetDays <= 60))
+        && data.scheduledForIso is string && data.scheduledForIso.size() <= 20
+        && data.scheduledForIst is string && data.scheduledForIst.size() <= 60
+        && data.status in [
+          'scheduled', 'queued', 'retrying', 'sent_to_provider', 'delivered',
+          'bounced', 'failed', 'cancelled', 'skipped_unconfigured', 'blocked_by_preference'
+        ]
+        && data.attemptCount is number && data.attemptCount >= 0 && data.attemptCount <= 10
+        && data.maxAttempts is number && data.maxAttempts >= 1 && data.maxAttempts <= 10
+        && (!('nextRetryAtIso' in data) || (data.nextRetryAtIso is string && data.nextRetryAtIso.size() <= 40))
+        && (!('lastError' in data) || (data.lastError is string && data.lastError.size() <= 300))
+        && (!('providerMessageId' in data) || (data.providerMessageId is string && data.providerMessageId.size() <= 140))
+        && (!('cancelReason' in data) || (data.cancelReason is string && data.cancelReason.size() <= 300))
+        && data.createdAtIst is string && data.createdAtIst.size() <= 60
+        && data.updatedAtIst is string && data.updatedAtIst.size() <= 60
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNotificationLog(data, logId) {
+      return data.keys().hasAll([
+          'logId', 'jobId', 'ownerUid', 'dedupeKey', 'category', 'channel',
+          'provider', 'recipientMasked', 'title', 'messageSummary',
+          'deliveryStatus', 'providerResponseSummary', 'webhookVerified',
+          'timestampIst', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'logId', 'jobId', 'ownerUid', 'dedupeKey', 'category', 'channel',
+          'provider', 'recipientMasked', 'title', 'messageSummary',
+          'deliveryStatus', 'providerMessageId', 'providerResponseSummary',
+          'webhookVerified', 'timestampIst', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.logId)
+        && data.logId == logId
+        && isValidId(data.jobId)
+        && isValidId(data.ownerUid)
+        && data.dedupeKey is string && data.dedupeKey.size() >= 3 && data.dedupeKey.size() <= 200
+        && data.category in [
+          'welcome', 'new_matching_scholarship', 'new_matching_scheme',
+          'deadline_reminder', 'document_expiry'
+        ]
+        && data.channel in ['email', 'sms']
+        && data.provider in ['resend', 'msg91', 'none']
+        && data.recipientMasked is string && data.recipientMasked.size() >= 1 && data.recipientMasked.size() <= 180
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 180
+        && data.messageSummary is string && data.messageSummary.size() >= 1 && data.messageSummary.size() <= 480
+        && data.deliveryStatus in [
+          'scheduled', 'queued', 'retrying', 'sent_to_provider', 'delivered',
+          'bounced', 'failed', 'cancelled', 'skipped_unconfigured', 'blocked_by_preference'
+        ]
+        && (!('providerMessageId' in data) || (data.providerMessageId is string && data.providerMessageId.size() <= 140))
+        && data.providerResponseSummary is string && data.providerResponseSummary.size() >= 1 && data.providerResponseSummary.size() <= 320
+        && data.webhookVerified is bool
+        && data.timestampIst is string && data.timestampIst.size() <= 60
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // ── Phase 9: Document Requirements, Student Status & Audit Validators ──
+    function isValidDocumentRequirementConfig(data, reqId) {
+      return data.keys().hasAll([
+          'requirementId', 'documentType', 'vaultCategory', 'acceptedDocumentTypes',
+          'defaultIssuingAuthority', 'expiryRequired', 'maxValidityMonths',
+          'active', 'updatedBy', 'updatedAtIst', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'requirementId', 'documentType', 'vaultCategory', 'acceptedDocumentTypes',
+          'defaultIssuingAuthority', 'expiryRequired', 'maxValidityMonths',
+          'validityNote', 'active', 'updatedBy', 'updatedAtIst', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.requirementId)
+        && data.requirementId == reqId
+        && data.documentType is string && data.documentType.size() >= 2 && data.documentType.size() <= 120
+        && data.vaultCategory in [
+          'Identity Documents',
+          'Education Documents',
+          'Income Certificates',
+          'Caste and Category Certificates',
+          'Residence Documents',
+          'Bank-related Documents',
+          'Disability Documents',
+          'Minority Certificates',
+          'Other Supporting Documents'
+        ]
+        && data.acceptedDocumentTypes is list && data.acceptedDocumentTypes.size() <= 15
+        && data.defaultIssuingAuthority is string && data.defaultIssuingAuthority.size() <= 140
+        && data.expiryRequired is bool
+        && data.maxValidityMonths is number && data.maxValidityMonths >= 0 && data.maxValidityMonths <= 120
+        && (!('validityNote' in data) || (data.validityNote is string && data.validityNote.size() <= 300))
+        && data.active is bool
+        && data.updatedBy is string && data.updatedBy.size() >= 2 && data.updatedBy.size() <= 180
+        && data.updatedAtIst is string && data.updatedAtIst.size() <= 60
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStudentAccountStatus(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'email', 'accountStatus', 'reason', 'updatedBy', 'updatedAtIst', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'email', 'accountStatus', 'reason', 'updatedBy', 'updatedAtIst', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.email is string && data.email.size() <= 180
+        && data.accountStatus in ['active', 'suspended']
+        && data.reason is string && data.reason.size() <= 300
+        && data.updatedBy is string && data.updatedBy.size() >= 2 && data.updatedBy.size() <= 180
+        && data.updatedAtIst is string && data.updatedAtIst.size() <= 60
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminAuditLog(data, logId) {
+      return data.keys().hasAll([
+          'logId', 'actorUid', 'actorEmail', 'actorRole', 'action',
+          'targetType', 'targetId', 'targetLabel', 'summary', 'timestampIst', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'logId', 'actorUid', 'actorEmail', 'actorRole', 'action',
+          'targetType', 'targetId', 'targetLabel', 'summary', 'timestampIst', 'createdAt'
+        ])
+        && isValidId(data.logId)
+        && data.logId == logId
+        && isValidId(data.actorUid)
+        && data.actorEmail is string && data.actorEmail.size() >= 3 && data.actorEmail.size() <= 180
+        && data.actorRole in ['content_admin', 'super_admin']
+        && data.action in [
+          'opportunity_created', 'opportunity_updated', 'opportunity_verified',
+          'opportunity_published', 'opportunity_suspended', 'opportunity_rejected',
+          'deadline_updated', 'discovery_verified', 'discovery_rejected',
+          'student_status_updated', 'admin_role_updated', 'notification_retried',
+          'document_requirement_saved', 'document_requirement_deleted'
+        ]
+        && data.targetType in [
+          'opportunity', 'discovery', 'student', 'admin_role', 'notification', 'document_requirement'
+        ]
+        && data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128
+        && data.targetLabel is string && data.targetLabel.size() >= 1 && data.targetLabel.size() <= 180
+        && data.summary is string && data.summary.size() >= 3 && data.summary.size() <= 400
+        && data.timestampIst is string && data.timestampIst.size() <= 60
+        && data.createdAt is timestamp;
+    }
+
+    // ── /studentProfiles/{userId} ──────────────────────────────────────────
+    match /studentProfiles/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidStudentProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidStudentProfile(incoming(), userId)
+        && (
+          isAdmin() ||
+          (
+            isOwner(userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'personal', 'education', 'eligibility', 'documentChecklist',
+              'family', 'consent', 'completionPercentage', 'completionStatus', 'updatedAt'
+            ])
+            && incoming().uid == existing().uid
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(userId);
+
+      // ── /studentProfiles/{userId}/documents/{documentId} ─────────────────
+      // Private student certificates stay strictly isolated to the owning student (zero unrestricted admin reads).
+      match /documents/{documentId} {
+        allow get: if isValidId(userId) && isValidId(documentId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerUid == userId;
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(documentId)
+          && isOwner(userId)
+          && isValidStudentDocument(incoming(), documentId, userId)
+          && isStudentAllowedDocStatus(incoming().verificationStatus)
+          && incoming().uploadedAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(documentId)
+          && isValidStudentDocument(incoming(), documentId, userId)
+          && isOwner(userId)
+          && isStudentAllowedDocStatus(incoming().verificationStatus)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'documentName', 'referenceNumber', 'issuingAuthority',
+            'issueDate', 'expiryDate', 'verificationStatus',
+            'storagePath', 'fileName', 'mimeType', 'fileSizeBytes',
+            'version', 'isLatestVersion', 'previousVersionId', 'updatedAt'
+          ])
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().documentId == existing().documentId
+          && incoming().uploadedAt == existing().uploadedAt
+          && incoming().updatedAt == request.time;
+
+        allow delete: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(documentId)
+          && isOwner(userId);
+      }
+
+      // ── /studentProfiles/{userId}/eligibilityResults/{opportunityId} ─────
+      match /eligibilityResults/{opportunityId} {
+        allow get: if isValidId(userId) && isValidId(opportunityId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && ((isOwner(userId) && resource.data.ownerUid == userId) || isAdmin());
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(opportunityId)
+          && isOwner(userId)
+          && isValidEligibilityResult(incoming(), opportunityId, userId)
+          && incoming().updatedAt == request.time;
+
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(opportunityId)
+          && isValidEligibilityResult(incoming(), opportunityId, userId)
+          && (isOwner(userId) || isAdmin())
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'matchedRequirements', 'failedRequirements', 'missingInformation',
+            'optionalMatches', 'additionalConditions', 'availableDocsCount', 'totalRequiredDocsCount',
+            'missingDocs', 'expiredOrRejectedDocs', 'needsVerificationDocs',
+            'nextRecommendedAction', 'evaluatedAtIst', 'profileUpdatedRef', 'updatedAt'
+          ])
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().opportunityId == existing().opportunityId
+          && incoming().updatedAt == request.time;
+
+        allow delete: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(opportunityId)
+          && (isOwner(userId) || isAdmin());
+      }
+
+      // ── /studentProfiles/{userId}/recommendations/{opportunityId} ────────
+      match /recommendations/{opportunityId} {
+        allow get: if isValidId(userId) && isValidId(opportunityId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && ((isOwner(userId) && resource.data.ownerUid == userId) || isAdmin());
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(opportunityId)
+          && isOwner(userId)
+          && isValidRecommendationRecord(incoming(), opportunityId, userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(opportunityId)
+          && isValidRecommendationRecord(incoming(), opportunityId, userId)
+          && (isOwner(userId) || isAdmin())
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'opportunityTitle', 'provider', 'description', 'benefits',
+            'openingDate', 'closingDate', 'officialSourceUrl', 'lastVerifiedDate',
+            'recommendationCategory', 'eligibilityStatus', 'matchedRequirements',
+            'missingRequirements', 'failedRequirements', 'availableDocuments',
+            'missingDocuments', 'dismissed', 'savedTracked', 'notificationEventType',
+            'notificationReady', 'dedupeKey', 'generatedBy', 'generatedAtIst', 'updatedAt'
+          ])
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().opportunityId == existing().opportunityId
+          && incoming().recommendationId == existing().recommendationId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time;
+
+        allow delete: if isAdmin() && isValidId(userId) && isValidId(opportunityId);
+      }
+
+      // ── /studentProfiles/{userId}/trackedOpportunities/{opportunityId} ───
+      match /trackedOpportunities/{opportunityId} {
+        allow get: if isValidId(userId) && isValidId(opportunityId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && ((isOwner(userId) && resource.data.ownerUid == userId) || isAdmin());
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(opportunityId)
+          && isOwner(userId)
+          && isValidTrackedOpportunity(incoming(), opportunityId, userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(opportunityId)
+          && isValidTrackedOpportunity(incoming(), opportunityId, userId)
+          && (isOwner(userId) || isAdmin())
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'provider', 'openingDate', 'closingDate', 'originalClosingDate',
+            'deadlineVersion', 'deadlineChangedNote', 'officialApplicationUrl',
+            'eligibilityStatus', 'availableDocsCount', 'requiredDocsCount',
+            'applicationStatus', 'trackingState', 'reminderStatus', 'reminderJobKey',
+            'notes', 'importantDates', 'statusHistory', 'preparationChecklist',
+            'savedAtIst', 'updatedAt'
+          ])
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().opportunityId == existing().opportunityId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time;
+
+        allow delete: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(opportunityId)
+          && (isOwner(userId) || isAdmin());
+      }
+    }
+
+    // ── /opportunities/{opportunityId} ─────────────────────────────────────
+    match /opportunities/{opportunityId} {
+      allow get: if isValidId(opportunityId) && (existing().publicationStatus == 'published' || isAdmin());
+      allow list: if resource.data.publicationStatus == 'published' || isAdmin();
+
+      allow create: if isAdmin()
+        && isValidId(opportunityId)
+        && isValidOpportunity(incoming(), opportunityId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidId(opportunityId)
+        && isValidOpportunity(incoming(), opportunityId)
+        && incoming().opportunityId == existing().opportunityId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isAdmin() && isValidId(opportunityId);
+    }
+
+    // ── /discoveredOpportunities/{discoveryId} ─────────────────────────────
+    match /discoveredOpportunities/{discoveryId} {
+      allow get: if isValidId(discoveryId) && isAdmin();
+      allow list: if isAdmin();
+
+      allow create: if isAdmin()
+        && isValidId(discoveryId)
+        && isValidDiscoveredOpportunity(incoming(), discoveryId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidId(discoveryId)
+        && isValidDiscoveredOpportunity(incoming(), discoveryId)
+        && incoming().discoveryId == existing().discoveryId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isAdmin() && isValidId(discoveryId);
+    }
+
+    // ── /admins/{userId} ───────────────────────────────────────────────────
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow write: if false;
+    }
+
+    // ── Phase 8: /userNotificationPreferences/{userId} ─────────────────────
+    match /userNotificationPreferences/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserNotificationPreferences(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserNotificationPreferences(incoming(), userId)
+        && (
+          isAdmin() ||
+          (
+            isOwner(userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'emailEnabled', 'smsEnabled', 'scholarshipAlerts', 'schemeAlerts',
+              'deadlineReminders', 'documentExpiryAlerts', 'consentAccepted',
+              'email', 'mobile', 'updatedAtIst', 'updatedAt'
+            ])
+            && incoming().uid == existing().uid
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // ── Phase 8: /notificationJobs/{jobId} ─────────────────────────────────
+    match /notificationJobs/{jobId} {
+      allow get: if isValidId(jobId) && (isOwner(existing().ownerUid) || isAdmin());
+      allow list: if (isSignedIn() && resource.data.ownerUid == request.auth.uid) || isAdmin();
+
+      allow create: if isVerifiedUser()
+        && isValidId(jobId)
+        && isOwner(incoming().ownerUid)
+        && isValidNotificationJob(incoming(), jobId)
+        && incoming().status in [
+          'scheduled', 'queued', 'retrying', 'sent_to_provider',
+          'failed', 'cancelled', 'skipped_unconfigured', 'blocked_by_preference'
+        ]
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(jobId)
+        && isValidNotificationJob(incoming(), jobId)
+        && (
+          isAdmin() ||
+          (
+            isOwner(existing().ownerUid)
+            && existing().status != 'delivered'
+            && incoming().status in [
+              'scheduled', 'queued', 'retrying', 'sent_to_provider',
+              'failed', 'cancelled', 'skipped_unconfigured', 'blocked_by_preference'
+            ]
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'recipient', 'subject', 'bodyPreview', 'templateParams',
+              'scheduledForIso', 'scheduledForIst', 'status', 'attemptCount',
+              'nextRetryAtIso', 'lastError', 'providerMessageId', 'cancelReason',
+              'updatedAtIst', 'updatedAt'
+            ])
+            && incoming().ownerUid == existing().ownerUid
+            && incoming().jobId == existing().jobId
+            && incoming().dedupeKey == existing().dedupeKey
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(jobId);
+    }
+
+    // ── Phase 8: /notificationLogs/{logId} ─────────────────────────────────
+    match /notificationLogs/{logId} {
+      allow get: if isValidId(logId) && (isOwner(existing().ownerUid) || isAdmin());
+      allow list: if (isSignedIn() && resource.data.ownerUid == request.auth.uid) || isAdmin();
+
+      allow create: if isVerifiedUser()
+        && isValidId(logId)
+        && isOwner(incoming().ownerUid)
+        && isValidNotificationLog(incoming(), logId)
+        && incoming().deliveryStatus != 'delivered'
+        && incoming().webhookVerified == false
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidId(logId)
+        && isValidNotificationLog(incoming(), logId)
+        && incoming().logId == existing().logId
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isAdmin() && isValidId(logId);
+    }
+
+    // ── Phase 9: /documentRequirements/{requirementId} ───────────────────
+    match /documentRequirements/{requirementId} {
+      allow get, list: if isSignedIn();
+
+      allow create: if isAdmin()
+        && isValidId(requirementId)
+        && isValidDocumentRequirementConfig(incoming(), requirementId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidId(requirementId)
+        && isValidDocumentRequirementConfig(incoming(), requirementId)
+        && incoming().requirementId == existing().requirementId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isAdmin() && isValidId(requirementId);
+    }
+
+    // ── Phase 9: /studentAccountStatuses/{userId} ────────────────────────
+    match /studentAccountStatuses/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isAdmin()
+        && isValidId(userId)
+        && isValidStudentAccountStatus(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidId(userId)
+        && isValidStudentAccountStatus(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isSuperAdmin() && isValidId(userId);
+    }
+
+    // ── Phase 9: /adminAuditLogs/{logId} (Strictly Immutable) ────────────
+    match /adminAuditLogs/{logId} {
+      allow get, list: if isAdmin();
+
+      allow create: if isAdmin()
+        && isValidId(logId)
+        && isValidAdminAuditLog(incoming(), logId)
+        && incoming().actorUid == request.auth.uid
+        && incoming().createdAt == request.time;
+
+      allow update, delete: if false;
+    }
+
+    // ── Phase 9: Collection Group Read for Admin Tracked Pipeline Stats ────
+    match /{path=**}/trackedOpportunities/{opportunityId} {
+      allow list: if isAdmin();
+    }
+
+    // ── Connection Check Document ──────────────────────────────────────────
+    match /test/connection {
+      allow get: if true;
+    }
+  }
+}

@@ -1,0 +1,505 @@
+{
+  "entities": {
+    "StudentProfile": {
+      "title": "Student Profile",
+      "description": "Private onboarding and eligibility profile keyed by the authenticated student's UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "personal": { "type": "object", "description": "Personal contact and location information" },
+        "education": { "type": "object", "description": "Current and previous educational records" },
+        "eligibility": { "type": "object", "description": "Category, voluntary inclusion details, and household income" },
+        "documentChecklist": { "type": "array", "description": "Self-identified document types currently available" },
+        "family": { "type": "object", "description": "Household and DBT readiness metadata (never PINs, passwords, or OTPs)" },
+        "consent": { "type": "object", "description": "Terms and privacy consent confirmation" },
+        "completionPercentage": { "type": "number" },
+        "completionStatus": { "type": "string", "enum": ["In Progress", "Complete"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid", "personal", "education", "eligibility", "documentChecklist",
+        "family", "consent", "completionPercentage", "completionStatus", "createdAt", "updatedAt"
+      ]
+    },
+    "StudentDocument": {
+      "title": "Student Document Metadata",
+      "description": "Private document metadata and version record for a student's uploaded certificate.",
+      "type": "object",
+      "properties": {
+        "documentId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "documentName": { "type": "string", "maxLength": 140 },
+        "vaultCategory": {
+          "type": "string",
+          "enum": [
+            "Identity Documents", "Education Documents", "Income Certificates",
+            "Caste and Category Certificates", "Residence Documents", "Bank-related Documents",
+            "Disability Documents", "Minority Certificates", "Other Supporting Documents"
+          ]
+        },
+        "documentType": { "type": "string", "maxLength": 100 },
+        "referenceNumber": { "type": "string", "maxLength": 80 },
+        "issuingAuthority": { "type": "string", "maxLength": 140 },
+        "issueDate": { "type": "string", "maxLength": 20 },
+        "expiryDate": { "type": "string", "maxLength": 20 },
+        "verificationStatus": {
+          "type": "string",
+          "enum": ["Not Added", "Uploaded", "Needs Verification", "Verified", "Rejected", "Expiring Soon", "Expired", "Replacement Required"]
+        },
+        "storagePath": { "type": "string", "maxLength": 300 },
+        "fileName": { "type": "string", "maxLength": 180 },
+        "mimeType": { "type": "string", "enum": ["application/pdf", "image/jpeg", "image/png"] },
+        "fileSizeBytes": { "type": "number" },
+        "version": { "type": "number" },
+        "isLatestVersion": { "type": "boolean" },
+        "previousVersionId": { "type": "string", "maxLength": 128 },
+        "uploadedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "documentId", "ownerUid", "documentName", "vaultCategory", "documentType",
+        "verificationStatus", "storagePath", "fileName", "mimeType", "fileSizeBytes",
+        "version", "isLatestVersion", "uploadedAt", "updatedAt"
+      ]
+    },
+    "EligibilityResult": {
+      "title": "Eligibility Evaluation Result",
+      "description": "Private deterministic eligibility evaluation snapshot for a student and an opportunity.",
+      "type": "object",
+      "properties": {
+        "opportunityId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["LIKELY ELIGIBLE", "NOT ELIGIBLE", "MORE INFORMATION REQUIRED"] },
+        "matchedRequirements": { "type": "array" },
+        "failedRequirements": { "type": "array" },
+        "missingInformation": { "type": "array" },
+        "availableDocsCount": { "type": "number" },
+        "totalRequiredDocsCount": { "type": "number" },
+        "missingDocs": { "type": "array" },
+        "expiredOrRejectedDocs": { "type": "array" },
+        "needsVerificationDocs": { "type": "array" },
+        "nextRecommendedAction": { "type": "string", "maxLength": 400 },
+        "evaluatedAtIst": { "type": "string", "maxLength": 60 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "opportunityId", "ownerUid", "status", "matchedRequirements", "failedRequirements",
+        "missingInformation", "availableDocsCount", "totalRequiredDocsCount",
+        "missingDocs", "nextRecommendedAction", "evaluatedAtIst", "updatedAt"
+      ]
+    },
+    "RecommendationRecord": {
+      "title": "Personalized Opportunity Recommendation",
+      "description": "Deduplicated recommendation generated from student eligibility, document matching, and backend matcher.",
+      "type": "object",
+      "properties": {
+        "recommendationId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "opportunityId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "opportunityTitle": { "type": "string", "maxLength": 200 },
+        "opportunityType": { "type": "string", "enum": ["scholarship", "scheme"] },
+        "provider": { "type": "string", "maxLength": 180 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "benefits": { "type": "string", "maxLength": 500 },
+        "openingDate": { "type": "string", "maxLength": 20 },
+        "closingDate": { "type": "string", "maxLength": 20 },
+        "officialSourceUrl": { "type": "string", "maxLength": 300 },
+        "lastVerifiedDate": { "type": "string", "maxLength": 20 },
+        "recommendationCategory": {
+          "type": "string",
+          "enum": [
+            "STRONG POTENTIAL MATCH",
+            "POSSIBLE MATCH – MORE INFORMATION REQUIRED",
+            "NOT MATCHING CURRENT PROFILE"
+          ]
+        },
+        "eligibilityStatus": { "type": "string", "enum": ["LIKELY ELIGIBLE", "NOT ELIGIBLE", "MORE INFORMATION REQUIRED"] },
+        "matchedRequirements": { "type": "array" },
+        "missingRequirements": { "type": "array" },
+        "failedRequirements": { "type": "array" },
+        "availableDocuments": { "type": "array" },
+        "missingDocuments": { "type": "array" },
+        "dismissed": { "type": "boolean" },
+        "savedTracked": { "type": "boolean" },
+        "notificationEventType": {
+          "type": "string",
+          "enum": ["new_matching_scholarship", "new_matching_scheme", "opportunity_update", "deadline_change"]
+        },
+        "notificationReady": { "type": "boolean" },
+        "dedupeKey": { "type": "string", "maxLength": 200 },
+        "generatedBy": { "type": "string", "enum": ["backend-matcher", "client-sync"] },
+        "generatedAtIst": { "type": "string", "maxLength": 60 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "recommendationId", "ownerUid", "opportunityId", "opportunityTitle", "opportunityType",
+        "provider", "recommendationCategory", "eligibilityStatus", "dismissed", "savedTracked",
+        "notificationEventType", "notificationReady", "dedupeKey", "generatedBy",
+        "generatedAtIst", "createdAt", "updatedAt"
+      ]
+    },
+    "TrackedOpportunity": {
+      "title": "Tracked Opportunity",
+      "description": "Student-saved scholarship or scheme with application progress, notes, preparation checklist, and deadline tracking.",
+      "type": "object",
+      "properties": {
+        "opportunityId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 200 },
+        "opportunityType": { "type": "string", "enum": ["scholarship", "scheme"] },
+        "provider": { "type": "string", "maxLength": 180 },
+        "openingDate": { "type": "string", "maxLength": 20 },
+        "closingDate": { "type": "string", "maxLength": 20 },
+        "originalClosingDate": { "type": "string", "maxLength": 20 },
+        "deadlineVersion": { "type": "number" },
+        "deadlineChangedNote": { "type": "string", "maxLength": 300 },
+        "officialApplicationUrl": { "type": "string", "maxLength": 300 },
+        "eligibilityStatus": { "type": "string", "enum": ["LIKELY ELIGIBLE", "NOT ELIGIBLE", "MORE INFORMATION REQUIRED"] },
+        "availableDocsCount": { "type": "number" },
+        "requiredDocsCount": { "type": "number" },
+        "applicationStatus": {
+          "type": "string",
+          "enum": ["Interested", "Preparing Documents", "Ready to Apply", "Applied", "Under Review", "Approved", "Rejected", "Withdrawn"]
+        },
+        "trackingState": { "type": "string", "enum": ["active", "removed"] },
+        "reminderStatus": { "type": "string", "enum": ["scheduled", "needs-reschedule", "cancelled", "paused"] },
+        "reminderJobKey": { "type": "string", "maxLength": 180 },
+        "notes": { "type": "string", "maxLength": 1500 },
+        "importantDates": { "type": "array" },
+        "statusHistory": { "type": "array" },
+        "preparationChecklist": { "type": "array" },
+        "savedAtIst": { "type": "string", "maxLength": 60 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "opportunityId", "ownerUid", "title", "opportunityType", "provider",
+        "closingDate", "applicationStatus", "trackingState", "reminderStatus", "createdAt", "updatedAt"
+      ]
+    },
+    "Opportunity": {
+      "title": "Scholarship or Government Scheme Opportunity",
+      "description": "Structured scholarship or government scheme record managed by authorized administrators.",
+      "type": "object",
+      "properties": {
+        "opportunityId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "opportunityType": { "type": "string", "enum": ["scholarship", "scheme"] },
+        "title": { "type": "string", "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "provider": { "type": "string", "maxLength": 180 },
+        "schemeCategory": { "type": "string", "maxLength": 100 },
+        "educationRequirements": { "type": "array" },
+        "courseRequirements": { "type": "array" },
+        "annualIncomeMax": { "type": "number" },
+        "categoryRequirements": { "type": "array" },
+        "stateRestrictions": { "type": "array" },
+        "districtRestrictions": { "type": "array" },
+        "minAcademicPercentage": { "type": "number" },
+        "requiredDocuments": { "type": "array" },
+        "benefits": { "type": "string", "maxLength": 500 },
+        "openingDate": { "type": "string", "maxLength": 20 },
+        "closingDate": { "type": "string", "maxLength": 20 },
+        "officialApplicationUrl": { "type": "string", "maxLength": 300 },
+        "officialSourceUrl": { "type": "string", "maxLength": 300 },
+        "lastVerifiedDate": { "type": "string", "maxLength": 20 },
+        "verificationStatus": { "type": "string", "enum": ["Draft", "Pending Verification", "Verified", "Expired", "Rejected", "Demonstration Record"] },
+        "publicationStatus": { "type": "string", "enum": ["published", "draft", "suspended"] },
+        "verificationHistory": { "type": "array" },
+        "verifiedBy": { "type": "string", "maxLength": 180 },
+        "rejectionReason": { "type": "string", "maxLength": 400 },
+        "minAge": { "type": "number" },
+        "maxAge": { "type": "number" },
+        "academicYearRequirements": { "type": "array" },
+        "institutionRestrictions": { "type": "array" },
+        "mandatoryConditions": { "type": "array" },
+        "optionalConditions": { "type": "array" },
+        "alternativeConditions": { "type": "array" },
+        "issuingAuthorityRequirements": { "type": "object" },
+        "deadlineVersion": { "type": "number" },
+        "deadlineHistory": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "opportunityId", "opportunityType", "title", "description", "provider", "schemeCategory",
+        "educationRequirements", "courseRequirements", "annualIncomeMax", "categoryRequirements",
+        "stateRestrictions", "districtRestrictions", "minAcademicPercentage", "requiredDocuments",
+        "benefits", "openingDate", "closingDate", "officialApplicationUrl", "officialSourceUrl",
+        "lastVerifiedDate", "verificationStatus", "publicationStatus", "verificationHistory",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "DiscoveredOpportunity": {
+      "title": "Discovered Official Opportunity Candidate",
+      "description": "Unverified official portal discovery queue awaiting administrator verification.",
+      "type": "object",
+      "properties": {
+        "discoveryId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "opportunityName": { "type": "string", "maxLength": 200 },
+        "officialUrl": { "type": "string", "maxLength": 300 },
+        "sourceName": { "type": "string", "maxLength": 150 },
+        "sourceType": { "type": "string", "maxLength": 80 },
+        "discoveryDate": { "type": "string", "maxLength": 20 },
+        "lastCheckedDate": { "type": "string", "maxLength": 20 },
+        "verificationStatus": { "type": "string", "enum": ["Unverified Discovery", "Verified & Published", "Rejected Discovery"] },
+        "confirmedDeadline": { "type": "string", "maxLength": 30 },
+        "opportunityType": { "type": "string", "enum": ["scholarship", "scheme"] },
+        "notes": { "type": "string", "maxLength": 500 },
+        "promotedOpportunityId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "discoveryId", "opportunityName", "officialUrl", "sourceName", "sourceType",
+        "discoveryDate", "lastCheckedDate", "verificationStatus", "confirmedDeadline",
+        "opportunityType", "createdAt", "updatedAt"
+      ]
+    },
+    "AdminMember": {
+      "title": "Admin Allowlist Record",
+      "description": "Server-managed administrator role membership document (content_admin or super_admin).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 180 },
+        "role": { "type": "string", "enum": ["student", "content_admin", "super_admin"] },
+        "status": { "type": "string", "enum": ["active", "suspended"] },
+        "assignedBy": { "type": "string", "maxLength": 180 },
+        "updatedAtIst": { "type": "string", "maxLength": 60 }
+      },
+      "required": ["uid", "email"]
+    },
+    "DocumentRequirementConfig": {
+      "title": "Centralized Document Requirement Configuration",
+      "description": "Administrator-managed document categories, accepted aliases, default issuing authority, and validity policies.",
+      "type": "object",
+      "properties": {
+        "requirementId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "documentType": { "type": "string", "maxLength": 120 },
+        "vaultCategory": { "type": "string", "maxLength": 80 },
+        "acceptedDocumentTypes": { "type": "array" },
+        "defaultIssuingAuthority": { "type": "string", "maxLength": 140 },
+        "expiryRequired": { "type": "boolean" },
+        "maxValidityMonths": { "type": "number" },
+        "validityNote": { "type": "string", "maxLength": 300 },
+        "active": { "type": "boolean" },
+        "updatedBy": { "type": "string", "maxLength": 180 },
+        "updatedAtIst": { "type": "string", "maxLength": 60 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "requirementId", "documentType", "vaultCategory", "acceptedDocumentTypes",
+        "defaultIssuingAuthority", "expiryRequired", "maxValidityMonths", "active",
+        "updatedBy", "updatedAtIst", "createdAt", "updatedAt"
+      ]
+    },
+    "StudentAccountStatus": {
+      "title": "Student Account Governance Status",
+      "description": "Administrator-controlled student account activation or suspension record.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 180 },
+        "accountStatus": { "type": "string", "enum": ["active", "suspended"] },
+        "reason": { "type": "string", "maxLength": 300 },
+        "updatedBy": { "type": "string", "maxLength": 180 },
+        "updatedAtIst": { "type": "string", "maxLength": 60 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "accountStatus", "reason", "updatedBy", "updatedAtIst", "createdAt", "updatedAt"]
+    },
+    "AdminAuditLog": {
+      "title": "Immutable Administrator Audit Log",
+      "description": "Append-only audit trail for opportunity governance, deadlines, role updates, document policies, student status, and retries.",
+      "type": "object",
+      "properties": {
+        "logId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorEmail": { "type": "string", "maxLength": 180 },
+        "actorRole": { "type": "string", "enum": ["student", "content_admin", "super_admin"] },
+        "action": { "type": "string", "maxLength": 80 },
+        "targetType": { "type": "string", "maxLength": 60 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "targetLabel": { "type": "string", "maxLength": 180 },
+        "summary": { "type": "string", "maxLength": 400 },
+        "timestampIst": { "type": "string", "maxLength": 60 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "logId", "actorUid", "actorEmail", "actorRole", "action",
+        "targetType", "targetId", "targetLabel", "summary", "timestampIst", "createdAt"
+      ]
+    },
+    "UserNotificationPreferences": {
+      "title": "User Notification Preferences",
+      "description": "Per-student consent and channel/category preferences for automated email and SMS notifications.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "emailEnabled": { "type": "boolean" },
+        "smsEnabled": { "type": "boolean" },
+        "scholarshipAlerts": { "type": "boolean" },
+        "schemeAlerts": { "type": "boolean" },
+        "deadlineReminders": { "type": "boolean" },
+        "documentExpiryAlerts": { "type": "boolean" },
+        "consentAccepted": { "type": "boolean" },
+        "email": { "type": "string", "maxLength": 180 },
+        "mobile": { "type": "string", "maxLength": 20 },
+        "updatedAtIst": { "type": "string", "maxLength": 60 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid", "emailEnabled", "smsEnabled", "scholarshipAlerts", "schemeAlerts",
+        "deadlineReminders", "documentExpiryAlerts", "consentAccepted", "updatedAtIst",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "NotificationJob": {
+      "title": "Scheduled Notification Job",
+      "description": "Deduplicated reminder or alert job queued for Resend email or MSG91 SMS delivery with retry state.",
+      "type": "object",
+      "properties": {
+        "jobId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dedupeKey": { "type": "string", "maxLength": 200 },
+        "category": {
+          "type": "string",
+          "enum": ["welcome", "new_matching_scholarship", "new_matching_scheme", "deadline_reminder", "document_expiry"]
+        },
+        "channel": { "type": "string", "enum": ["email", "sms"] },
+        "recipient": { "type": "string", "maxLength": 180 },
+        "subject": { "type": "string", "maxLength": 180 },
+        "bodyPreview": { "type": "string", "maxLength": 480 },
+        "templateParams": { "type": "object" },
+        "opportunityId": { "type": "string", "maxLength": 128 },
+        "documentId": { "type": "string", "maxLength": 128 },
+        "offsetDays": { "type": "number" },
+        "scheduledForIso": { "type": "string", "maxLength": 20 },
+        "scheduledForIst": { "type": "string", "maxLength": 60 },
+        "status": {
+          "type": "string",
+          "enum": [
+            "scheduled", "queued", "retrying", "sent_to_provider", "delivered",
+            "bounced", "failed", "cancelled", "skipped_unconfigured", "blocked_by_preference"
+          ]
+        },
+        "attemptCount": { "type": "number" },
+        "maxAttempts": { "type": "number" },
+        "nextRetryAtIso": { "type": "string", "maxLength": 40 },
+        "lastError": { "type": "string", "maxLength": 300 },
+        "providerMessageId": { "type": "string", "maxLength": 140 },
+        "cancelReason": { "type": "string", "maxLength": 300 },
+        "createdAtIst": { "type": "string", "maxLength": 60 },
+        "updatedAtIst": { "type": "string", "maxLength": 60 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "jobId", "ownerUid", "dedupeKey", "category", "channel", "recipient",
+        "subject", "bodyPreview", "scheduledForIso", "scheduledForIst", "status",
+        "attemptCount", "maxAttempts", "createdAtIst", "updatedAtIst", "createdAt", "updatedAt"
+      ]
+    },
+    "NotificationLog": {
+      "title": "Notification Delivery Audit Log",
+      "description": "Immutable per-attempt notification delivery log recording honest provider outcomes and webhook confirmations.",
+      "type": "object",
+      "properties": {
+        "logId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "jobId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dedupeKey": { "type": "string", "maxLength": 200 },
+        "category": {
+          "type": "string",
+          "enum": ["welcome", "new_matching_scholarship", "new_matching_scheme", "deadline_reminder", "document_expiry"]
+        },
+        "channel": { "type": "string", "enum": ["email", "sms"] },
+        "provider": { "type": "string", "enum": ["resend", "msg91", "none"] },
+        "recipientMasked": { "type": "string", "maxLength": 180 },
+        "title": { "type": "string", "maxLength": 180 },
+        "messageSummary": { "type": "string", "maxLength": 480 },
+        "deliveryStatus": {
+          "type": "string",
+          "enum": [
+            "scheduled", "queued", "retrying", "sent_to_provider", "delivered",
+            "bounced", "failed", "cancelled", "skipped_unconfigured", "blocked_by_preference"
+          ]
+        },
+        "providerMessageId": { "type": "string", "maxLength": 140 },
+        "providerResponseSummary": { "type": "string", "maxLength": 320 },
+        "webhookVerified": { "type": "boolean" },
+        "timestampIst": { "type": "string", "maxLength": 60 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "logId", "jobId", "ownerUid", "dedupeKey", "category", "channel", "provider",
+        "recipientMasked", "title", "messageSummary", "deliveryStatus",
+        "providerResponseSummary", "webhookVerified", "timestampIst", "createdAt", "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/studentProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/StudentProfile" },
+      "description": "Private student profile containing PII, onboarding records, and eligibility criteria."
+    },
+    "/studentProfiles/{userId}/documents/{documentId}": {
+      "schema": { "$ref": "#/entities/StudentDocument" },
+      "description": "Private metadata and version entries for certificates uploaded to Firebase Storage."
+    },
+    "/studentProfiles/{userId}/eligibilityResults/{opportunityId}": {
+      "schema": { "$ref": "#/entities/EligibilityResult" },
+      "description": "Cached deterministic eligibility evaluations per student and opportunity."
+    },
+    "/studentProfiles/{userId}/recommendations/{opportunityId}": {
+      "schema": { "$ref": "#/entities/RecommendationRecord" },
+      "description": "Personalized opportunity recommendations and notification preparation records."
+    },
+    "/studentProfiles/{userId}/trackedOpportunities/{opportunityId}": {
+      "schema": { "$ref": "#/entities/TrackedOpportunity" },
+      "description": "Opportunities saved by the student with application status history, notes, preparation checklists, and reminders."
+    },
+    "/opportunities/{opportunityId}": {
+      "schema": { "$ref": "#/entities/Opportunity" },
+      "description": "Scholarships and government schemes catalog managed by authorized admins."
+    },
+    "/discoveredOpportunities/{discoveryId}": {
+      "schema": { "$ref": "#/entities/DiscoveredOpportunity" },
+      "description": "Official-source discovery candidates awaiting administrator verification before publication."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminMember" },
+      "description": "Server-provisioned administrator allowlist."
+    },
+    "/userNotificationPreferences/{userId}": {
+      "schema": { "$ref": "#/entities/UserNotificationPreferences" },
+      "description": "Private per-student notification channel and category preferences with consent state."
+    },
+    "/notificationJobs/{jobId}": {
+      "schema": { "$ref": "#/entities/NotificationJob" },
+      "description": "Deduplicated automated notification jobs scheduled for 15/5/1d deadlines, 30/15/7d doc expiries, and matches."
+    },
+    "/notificationLogs/{logId}": {
+      "schema": { "$ref": "#/entities/NotificationLog" },
+      "description": "Audit trail of notification delivery attempts, provider responses, and webhook delivery updates."
+    },
+    "/documentRequirements/{requirementId}": {
+      "schema": { "$ref": "#/entities/DocumentRequirementConfig" },
+      "description": "Centralized document type, accepted alias, authority, and validity configurations managed by admins."
+    },
+    "/studentAccountStatuses/{userId}": {
+      "schema": { "$ref": "#/entities/StudentAccountStatus" },
+      "description": "Administrator-managed active or suspended status for student accounts."
+    },
+    "/adminAuditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AdminAuditLog" },
+      "description": "Immutable append-only audit log of administrator governance actions."
+    }
+  }
+}

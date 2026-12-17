@@ -1,6 +1,6 @@
 {
-  "name": "",
-  "description": "",
+  "name": "CommunityConnect",
+  "description": "Smart Scholarship & Government Scheme Tracker helping students discover opportunities, verify eligibility, and track deadlines.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
